@@ -1,0 +1,38 @@
+{
+	admin off
+	auto_https off
+}
+
+:8000 {
+	# Public, reveals nothing: 503 while the model loads, 200 when ready.
+	handle /health {
+		@ready file {
+			root /tmp/ollama-state
+			try_files /ready
+		}
+		respond @ready "ready" 200
+		respond "loading" 503
+	}
+
+	# Everything else needs the key.
+	@noauth not header Authorization "Bearer {$API_KEY}"
+	handle @noauth {
+		header WWW-Authenticate Bearer
+		respond "unauthorized" 401
+	}
+
+	# Allowlist: inference and read-only calls. Pull, delete, create, push
+	# and copy stay blocked, even for key holders.
+	@inference path /api/chat /api/generate /api/embed /api/embeddings /api/tags /api/show /api/ps /api/version /v1/*
+	handle @inference {
+		reverse_proxy 127.0.0.1:11434 {
+			header_up Host 127.0.0.1:11434
+			header_up -Authorization
+			flush_interval -1
+		}
+	}
+
+	handle {
+		respond "forbidden" 403
+	}
+}
